@@ -49,13 +49,21 @@ class RouteQueue {
 
 export async function buildResidentNavigation(roots, lots) {
   const start = performance.now(), sites = surveyWalkingSites(lots)
-  let sliceStart=start, longestSliceMs=0, pauses=0
+  let sliceStart = start, lastPaintTurn = start, longestSliceMs = 0, pauses = 0
   function yieldIfBusy() {
-    const spent=performance.now()-sliceStart
-    if (spent<7) return null
-    longestSliceMs=Math.max(longestSliceMs,spent); pauses++
-    const turn=globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0))
-    return turn.then(()=>{sliceStart=performance.now()})
+    const now = performance.now(), spent = now - sliceStart
+    if (spent < 7) return null
+    longestSliceMs = Math.max(longestSliceMs, spent)
+    pauses++
+    // Consecutive scheduler turns can resume before the browser paints the moving town.
+    if (!document.hidden && now - lastPaintTurn >= 14) {
+      return new Promise(resolve => requestAnimationFrame(() => {
+        lastPaintTurn = sliceStart = performance.now()
+        resolve()
+      }))
+    }
+    const turn = globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0))
+    return turn.then(() => { sliceStart = performance.now() })
   }
   const grid = new Array(columns * rows), seeds = []
   for (let i = 0; i < columns; i++) {
