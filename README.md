@@ -1,0 +1,38 @@
+# 雾汀镇 · Brumère
+
+雾汀镇是一座可以停下来慢慢看的三维河谷小镇。列车在山腰的车站停八秒。桥洞下的修车铺、河湾的水文室和坡顶的版画艺廊，共用同一片天光。前台运行约十八分钟，镇里便过了一天。
+
+**[下载离线版 Brumere.html](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/download/v1.0.0/Brumere.html)** · [发行页与实录](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/tag/v1.0.0) · [璃境美术馆藏](https://github.com/accomplish07zrh-eng/LYTHOMERE/blob/main/CATALOG.md)
+
+![雾汀河湾傍晚，市集在左岸，车站在后坡](docs/images/river-town.jpg)
+
+## 进镇
+
+用支持 WebGL 2 和图形加速的浏览器打开下载的 HTML，断网也能运行。拖动平移，滚轮缩放，双击推近。触屏可以单指平移、双指缩放。靠近装订书铺、面包房、修船铺、版画艺廊或水文室，能看到屋顶下的房间。推远即可回到街上。
+
+三节客车的灯随天色和隧道渐亮。雨天，玻璃边沿会蒙上水汽，擦过的地方仍看得见椅背和窗帘。[同机位的四种车窗](docs/images/carriage-windows.jpg) · [五处室内](docs/images/five-rooms.jpg) · [昼夜与雨雪](docs/images/all-weather.jpg)
+
+## 从源码运行
+
+需要 Git、Node.js 和 npm。下面的命令一起取回游戏和它使用的那一版美术资产。
+
+```sh
+git clone --recurse-submodules https://github.com/accomplish07zrh-eng/brumere-river-town.git
+cd brumere-river-town
+npm ci
+npm start
+```
+
+在浏览器打开 `http://127.0.0.1:4173/`。已有普通 Git 克隆时，在根目录执行 `git submodule update --init --recursive` 即可补齐馆藏。想直接游览，可以下载发行页的单文件版本。
+
+```sh
+npm run build
+```
+
+构建会将三维场景、所用美术资产和预计算数据写入 `dist/index.html`。该文件可以单独复制到其他电脑打开。源码与离线版共用同一套场景。
+
+## 游戏与馆藏
+
+- 本仓库维护地形地块、街道的空间布局、列车时刻与运动、镜头、昼夜、天气、实时照明和构建工具。`src/main.js` 是场景入口。
+- [LYTHOMERE · 璃境](https://github.com/accomplish07zrh-eng/LYTHOMERE/blob/main/docs/BRUMERE.md)保存住宅和公共建筑、车厢、街边器物、河岸植物、环带泉雕及表面材质的可编辑源码。游戏通过 `assets/lythomere` 子模块锁定馆藏提交。更新美术时，先在璃境提交作品，再在游戏仓库提交新的子模块版本。
+- 馆藏采用米制、`+Y` 向上。建筑的局部 `+Z` 朝街，车厢沿局部 `+X` 行驶。各件作品的入口、实拍预览和场景依赖收录在对应的 `asset.json`。

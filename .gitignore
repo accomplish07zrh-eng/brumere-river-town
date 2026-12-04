@@ -1,0 +1,6 @@
+/node_modules/
+/dist/
+/captures/
+/STUDIO.local.md
+.DS_Store
+Thumbs.db
