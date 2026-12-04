@@ -20,7 +20,9 @@ WASD 或方向键沿画面方向行走，Shift 加速。单击或轻点地面可
 
 挥手样片中，她先抬起前臂，手腕轻摆两次，再落回裙侧。脸部修改保留原设定下颌的墨线，肩上的蕾丝留在衣身。一个方向切换到另一个方向时使用独立画稿，轮廓仍能看出八个离散朝向。
 
-[八向画稿、可编辑图层、连续动作和骨骼预览](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/51949b0d1f22de5bf2a0b98d3f02ec6a21066f64/collection/characters/whale-maid)
+[八向画稿、可编辑图层、连续动作和骨骼预览](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/4afb329f5b1238f5f6204a87a32b6cd62194bd7b/collection/characters/whale-maid)
+
+本地用最终睁眼画稿给 Wan 提供了抬手前后的两个姿势。生成片段中的眼睛保持了睁开，手指和袖口在途中变形，最后几帧的嘴形也与画稿有差异。逐帧审核后，镇内挥手继续采用可编辑骨骼和画层。RIFE 补帧和 AI 蒙版用于制作预览与选稿。[模型、许可与实际测试记录](https://github.com/accomplish07zrh-eng/LYTHOMERE/blob/4afb329f5b1238f5f6204a87a32b6cd62194bd7b/tools/character-motion/VALIDATION.md)
 
 ## 实际运行记录
 
