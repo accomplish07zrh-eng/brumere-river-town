@@ -4,7 +4,7 @@ import { makeMaterials, air } from '#lythomere/atmosphere/brumere-surface-finish
 import { layout } from './geography.js'
 import { buildMasonry } from './masonry.js'
 import { createFountainMotion } from './civic-square.js'
-import { surveyRoomLights } from './room-lighting.js'
+import { roomEmitters, roomGrid, surveyRoomLights } from './room-lighting.js'
 import { trainCar, trainPosition, railMotion, millWheel } from './transit.js'
 import { planting } from './planting.js'
 import { watercourse } from './water.js'
@@ -24,7 +24,7 @@ import { moorBoats } from '#lythomere/objects/brumere-everyday-objects/skiffs.js
 
 import { groupTownSurfaces } from './town-surfaces.js'
 import { cacheTownShadows } from './town-shadows.js'
-import { measureSightlines } from './sightlines.js'
+import { measureSightlines, townPointVisible } from './sightlines.js'
 import { cutawaySection } from './cutaway.js'
 import { fitBarometer } from '#lythomere/architecture/brumere-civic-buildings/civic/gaugehouse.js'
 import { readSite, terrainFromSite } from './site-pack.js'
@@ -56,7 +56,7 @@ const materials = makeMaterials(site),
   lots = layout(),
   ledger = { rooms: [], chimneys: [], lamps: [], shadows: [], berths: [] }
 const lights = makeLight(scene),
-  view = makeView(canvas, lots)
+  view = makeView(canvas, lots, () => setResidentMode(wantedMode === 'resident' ? 'observe' : 'resident'))
 const releaseRoomLights = surveyRoomLights(lots)
 performance.mark('brumere:masonry-start')
 buildMasonry(scene, materials, lots, ledger, site ? terrainFromSite(site, materials) : null)
@@ -72,6 +72,7 @@ const sightlines = site ? site.array('sightlines') : measureSightlines(scene, le
 performance.mark('brumere:batch-start')
 groupTownSurfaces(scene, ledger.rooms, sightlines, materials)
 performance.mark('brumere:batch-ready')
+const walkingRoots = scene.children.slice()
 const firstBarometerCaster = scene.children.length
 const readBarometer = fitBarometer(scene, materials, lots.find(l => l.style === 'gaugehouse'))
 const barometerCasters = scene.children.slice(firstBarometerCaster)
@@ -136,6 +137,62 @@ const observer = new ResizeObserver(resize)
 observer.observe(canvas)
 resize()
 const bg = new T.Color()
+let closed = false, resident, residentStart, residentFailure, modeRequest = 0
+let wantedMode = 'observe', residentPaused = false
+async function setResidentMode(mode, options) {
+  if (closed || (mode !== 'resident' && mode !== 'observe')) return false
+  wantedMode = mode
+  const request = ++modeRequest
+  if (mode === 'observe') return resident?.setMode(mode) ?? true
+  if (!residentStart) residentStart = import('./resident-world.js').then(async ({ createResidentWorld }) => {
+    if (closed) return
+    const result = await createResidentWorld({
+      roots: walkingRoots, lots, world: scene, view,
+      visibleFloor: p => townPointVisible(sightlines, p.x, p.y, p.z),
+      loadArt: study && params.get('residentArt') === '0' ? null : () => import('./resident-art.js').then(({ createResidentArt }) =>
+        createResidentArt({ camera: view.camera, renderer, air, roomGrid, roomEmitters })),
+      trackShadow: shadows.addMovingRoot,
+      changed: () => { dirty = true },
+    })
+    if(closed) result.dispose()
+    else resident=result
+  }).catch(error => {
+    residentFailure = String(error?.message ?? error)
+    residentStart = null
+  })
+  await residentStart
+  return Boolean(!closed && request === modeRequest && resident?.setMode(mode, options))
+}
+const modeKeys = new AbortController()
+window.addEventListener('keydown', event => {
+  if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName)) return
+  if (event.code === 'KeyR' || (event.code === 'Escape' && wantedMode === 'resident')) {
+    event.preventDefault()
+    setResidentMode(wantedMode === 'resident' ? 'observe' : 'resident')
+  }
+}, { signal: modeKeys.signal })
+window.brumeResident = {
+  setMode: setResidentMode,
+  read: () => resident?.read() ?? { mode: 'observe', art: 'unloaded', error: residentFailure },
+  destinations: () => resident?.destinations() ?? {},
+  go: (name, options) => resident?.go(name, options) ?? false,
+  moveTo: (x, z, options) => resident?.moveTo(x, z, options) ?? false,
+  steer: (x, z, options) => resident?.steer(x, z, options) ?? false,
+  follow: enabled => resident?.follow(enabled) ?? false,
+  stop: () => resident?.stop(),
+  play: semantic => resident?.play(semantic) ?? false,
+  actions: () => resident?.actions() ?? {},
+  ...(study && {
+    face: (x, z) => resident?.face(x, z) ?? false,
+    place: (x, z, options) => resident?.place(x, z, options) ?? false,
+    probe: (x, z, options) => resident?.probe(x, z, options) ?? null,
+    route: (from, to) => resident?.route(from, to) ?? null,
+    screenPoint(x, y, z) {
+      const p = new T.Vector3(x, y, z).project(view.camera), box = canvas.getBoundingClientRect()
+      return [box.left + (p.x * .5 + .5) * box.width, box.top + (1 - p.y) * .5 * box.height]
+    },
+  }),
+}
 function renderFrame(ms) {
   const firstFrame = stepNo === 0
   if (firstFrame) performance.mark('brumere:frame-start')
@@ -143,6 +200,8 @@ function renderFrame(ms) {
     dt = last ? Math.min(0.12, Math.max(0, real - last)) : 0
   last = real
   if (!frozen) t += dt * studyRate
+  const residentDt = residentPaused ? 0 : dt
+  resident?.advance(residentDt)
   view.step(dt)
   const hour =
     forcedHour === null ? (initialHour + (t * 24) / daySeconds) % 24 : ((forcedHour % 24) + 24) % 24
@@ -196,9 +255,17 @@ function renderFrame(ms) {
       nearest = r
     }
   }
+  const occupiedRoom = resident?.room
   for (const r of ledger.rooms) {
-    const dist = Math.hypot(view.point.x - r.L.x, view.point.z - r.L.z),
-      peel = r === nearest ? (1 - smooth(9.8, 15.1, view.span)) * (1 - smooth(1.8, 4.3, dist)) : 0
+    const dist = Math.hypot(view.point.x - r.L.x, view.point.z - r.L.z)
+    const ordinaryPeel = r === nearest ? (1 - smooth(9.8, 15.1, view.span)) * (1 - smooth(1.8, 4.3, dist)) : 0
+    const occupied = occupiedRoom === r.L.style
+    if (occupied || r.residentPeel) {
+      const target = occupied ? (1 - smooth(13.15, 18, view.span)) * (1 - smooth(3, 6.5, dist)) : 0
+      const next = r.residentPeel ?? 0
+      r.residentPeel = Math.abs(target - next) < .005 ? target : next + (target - next) * (1 - Math.exp(-dt * 9.5))
+    }
+    const peel = Math.max(ordinaryPeel, r.residentPeel ?? 0)
     if (Math.abs(r.fade.value - peel) > 0.03 || r.fade.value < 0.999 !== peel < 0.999) dirty = true
     r.section(peel)
     r.fade.value = peel
@@ -210,6 +277,7 @@ function renderFrame(ms) {
     readingLight.intensity = nearest.fade.value * (1.25 + env.night * 3.6)
   } else readingLight.intensity = 0
   updateAir(t, env, canvas.height / view.span)
+  resident?.render(residentDt, env)
   renderer.info.reset()
   const nearWater = water.inView(view.camera)
   const movingView =
@@ -232,11 +300,14 @@ function renderFrame(ms) {
   stepNo++
   frameId = requestAnimationFrame(renderFrame)
 }
-let closed = false
 performance.mark('brumere:geometry-ready')
 const prepared = print.prepare(scene, view.camera, ledger.rooms)
 function startFrames() {
-  if (!closed) frameId = requestAnimationFrame(renderFrame)
+  if (closed) return
+  frameId = requestAnimationFrame(renderFrame)
+  if (params.get('resident') === '1' && !modeRequest) requestAnimationFrame(() => {
+    if (!modeRequest) setResidentMode('resident', { follow: !params.has('view') })
+  })
 }
 prepared.then(startFrames, startFrames)
 if (study)
@@ -257,6 +328,8 @@ if (study)
       if ('moment' in o) t = o.moment
       if ('still' in o) frozen = o.still
       if (o.view) view.jump(o.view, true)
+      if (o.framing) view.frame(...o.framing)
+      if ('residentPaused' in o) residentPaused = Boolean(o.residentPaused)
       dirty = true
     },
     read() {
@@ -268,6 +341,8 @@ if (study)
         finishStrength: studyOptics.strength,
         weather: lastEnv,
         cameraHeight: view.span,
+        cameraDirection: view.camera.getWorldDirection(new T.Vector3()).toArray(),
+        residentPaused,
         target: view.point.toArray(),
         rooms: ledger.rooms.map((r) => ({ name: r.L.style, cut: r.fade.value })),
         train: cars.map((c) => c.position.toArray()),
@@ -294,7 +369,7 @@ if (study)
         },
         render: { ...renderer.info.render },
         shadows: { ...shadows.stats },
-        memory: { ...renderer.info.memory },
+        memory: { ...renderer.info.memory, programs: renderer.info.programs?.length },
         size: [canvas.width, canvas.height],
       }
     },
@@ -304,6 +379,8 @@ window.addEventListener('pagehide', (e) => {
   closed = true
   cancelAnimationFrame(frameId)
   observer.disconnect()
+  modeKeys.abort()
+  resident?.dispose()
   view.dispose()
   prepared.then(release, release)
 })

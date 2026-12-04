@@ -20,7 +20,7 @@ function trackCaster(mesh) {
     halfSize: box.getSize(new Vector3()).multiplyScalar(0.5),
     current: new Matrix4(), rendered: new Matrix4(), projected: new Box3(),
     active: false, wasActive: false,
-    sections: noSections, drawnSections: noSections,
+    sections: noSections, drawnSections: noSections, drawnPose: undefined,
   }
 }
 
@@ -153,15 +153,9 @@ function makeDepthRestore() {
 // snapshotted at a new light pose. Moving casters only replace affected texels.
 export function cacheTownShadows(renderer, town, key, movingRoots) {
   const shadow = key.shadow
-  // The tracked roots are the town's animated rigid meshes and peelable shells.
-  const groups = movingRoots.map((root) => {
-    const casters = []
-    root.traverse((object) => {
-      if (object.isMesh) casters.push(trackCaster(object))
-    })
-    return { casters, current: new Box3(), rendered: new Box3(), changed: false }
-  })
-  const moving = new Set(movingRoots), fixed = new Group(), live = new Group()
+  // Keep animated meshes out of the static depth texture, including roots loaded on demand.
+  const groups = [], moving = new Set(), fixed = new Group(), live = new Group()
+  for (const root of movingRoots) register(root)
   const restore = makeDepthRestore()
   // These roots provide lists for WebGLShadowMap. The real casters stay parented to town.
   live.children = [restore]
@@ -173,6 +167,17 @@ export function cacheTownShadows(renderer, town, key, movingRoots) {
   const stats = { fullUpdates: 0, regionUpdates: 0, framePixels: 0, frameTriangles: 0 }
   let metresPerPixel = .08
   let stage, nativeRender, fixedDepth, reference = false, pending = false, valid = false, drawnLayers, drawnDistance, worldTexel
+
+  function register(root) {
+    const casters = []
+    root.traverse(object => {
+      if (object.isMesh) casters.push(trackCaster(object))
+    })
+    const group = { casters, current: new Box3(), rendered: new Box3(), changed: false }
+    groups.push(group)
+    moving.add(root)
+    return group
+  }
 
   // r180 multiplies each viewport component by mapSize. The existing target supplies
   // the actual size, so a unit scale here lets the repair use integer pixel coordinates.
@@ -295,7 +300,7 @@ export function cacheTownShadows(renderer, town, key, movingRoots) {
           }
         }
         group.changed ||= caster.active !== caster.wasActive ||
-          (caster.active && (moved(caster, scale, motionStep) || sectionMoved(caster, cutStep * worldTexel)))
+          (caster.active && (caster.drawnPose !== mesh.userData.shadowPose || moved(caster, scale, motionStep) || sectionMoved(caster, cutStep * worldTexel)))
       }
       if (group.changed) {
         if (!full) addRegion(regions, group.rendered, shadow.map)
@@ -308,6 +313,7 @@ export function cacheTownShadows(renderer, town, key, movingRoots) {
       group.rendered.copy(group.current)
       for (const caster of group.casters) {
         caster.wasActive = caster.active
+        caster.drawnPose = caster.mesh.userData.shadowPose
         if (caster.active) caster.rendered.copy(caster.current)
         caster.drawnSections = caster.sections.length ? caster.sections.map((section) => ({
           ...section, planes: section.planes.map((plane) => plane.clone()),
@@ -341,6 +347,17 @@ export function cacheTownShadows(renderer, town, key, movingRoots) {
   renderer.domElement.addEventListener('webglcontextrestored', install)
   return {
     stats,
+    addMovingRoot(root) {
+      const group = register(root)
+      valid = false
+      return () => {
+        const index = groups.indexOf(group)
+        if (index < 0) return
+        moving.delete(root)
+        groups.splice(index, 1)
+        valid = false
+      }
+    },
     // Studio comparisons can render the identical instant with every caster redrawn.
     useReference(enabled) {
       if (reference !== Boolean(enabled)) valid = false

@@ -2,7 +2,7 @@
 
 雾汀镇是一座可以停下来慢慢看的三维河谷小镇。列车在山腰的车站停八秒。桥洞下的修车铺、河湾的水文室和坡顶的版画艺廊，共用同一片天光。前台运行约十八分钟，镇里便过了一天。
 
-**[下载离线版 Brumere.html](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/download/v1.0.0/Brumere.html)** · [发行页与实录](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/tag/v1.0.0) · [璃境美术馆藏](https://github.com/accomplish07zrh-eng/LYTHOMERE/blob/main/CATALOG.md)
+**[下载《初来者》离线试玩版](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/download/v1.1.0-rc.1/Brumere.html)** · [初来者实录与验收包](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/tag/v1.1.0-rc.1) · [原版 v1.0.0](https://github.com/accomplish07zrh-eng/brumere-river-town/releases/tag/v1.0.0) · [璃境美术馆藏](https://github.com/accomplish07zrh-eng/LYTHOMERE/blob/main/CATALOG.md)
 
 ![雾汀河湾傍晚，市集在左岸，车站在后坡](docs/images/river-town.jpg)
 
@@ -11,6 +11,14 @@
 用支持 WebGL 2 和图形加速的浏览器打开下载的 HTML，断网也能运行。拖动平移，滚轮缩放，双击推近。触屏可以单指平移、双指缩放。靠近装订书铺、面包房、修船铺、版画艺廊或水文室，能看到屋顶下的房间。推远即可回到街上。
 
 三节客车的灯随天色和隧道渐亮。雨天，玻璃边沿会蒙上水汽，擦过的地方仍看得见椅背和窗帘。[同机位的四种车窗](docs/images/carriage-windows.jpg) · [五处室内](docs/images/five-rooms.jpg) · [昼夜与雨雪](docs/images/all-weather.jpg)
+
+## 初来者
+
+打开新版后先看到原有的无人镇景。按 **R**，她出现在环带泉雕旁。WASD 或方向键控制方向，按住 Shift 跑步，单击或轻点可通行的地面也能前进。静止时按 H 挥手。拖动或缩放可以自由看街景，按 F 恢复或解除镜头跟随。按 Esc 或再次按 R 回到观赏。在触屏上，双指按住原地约四分之三秒可以进出人物模式，双指缩放仍可使用。
+
+沿石桥能走到另一侧河岸，从台阶可以下到水边。水文观测亭的入口与室内首层连通，进入后镜头会逐渐揭开屋顶。书铺、面包房等原有剖面仍可用观赏镜头欣赏。
+
+[初来者的实景与验收记录](docs/first-resident.md) · [璃境人物画稿和动作](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/51949b0d1f22de5bf2a0b98d3f02ec6a21066f64/collection/characters/whale-maid)
 
 ## 从源码运行
 

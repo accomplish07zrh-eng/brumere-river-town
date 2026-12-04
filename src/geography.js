@@ -16,6 +16,42 @@ export const crossings = [-23.1, 24.9]
 export function linksX(x, z) {
   return x + Math.sin((z - riverZ(x)) * 0.064) * 1.05
 }
+// The bridge decks predate the pedestrian links. Survey their southern joints so the
+// new landings meet both the existing deck and the crown of the approach road.
+export function pedestrianBridge(x) {
+  const iron = x > 0, z = riverZ(x), angle = (iron ? .05 : .057) - Math.PI / 2
+  const c = Math.cos(angle), s = Math.sin(angle), halfRun = halfRiver(x) + (iron ? .825 : 1)
+  const by = Math.max(ground(x, bank(x, -1)), ground(x, bank(x, 1)))
+  const deck = u => iron ? by + .323 : Math.max(by + .28, by + .16 + .71 * Math.cos(Math.min(1, Math.abs(u) / halfRun) * Math.PI / 2))
+  const landingStart = halfRun - .33, landingEnd = halfRun + (iron ? 1.55 : 1.20), landingHalf = iron ? .585 : 1.10
+  const local = (xx, zz) => [(xx - x) * c - (zz - z) * s, (xx - x) * s + (zz - z) * c]
+  function landingY(u, v = 0) {
+    const t = (u - landingStart) / (landingEnd - landingStart)
+    const xx = x + c * landingEnd + s * v, zz = z - s * landingEnd + c * v
+    return mix(deck(landingStart) + .014, ground(xx, zz) + .116, t)
+  }
+  return { id: iron ? 'iron-bridge' : 'stone-bridge', x, z, angle, local, halfRun, deck,
+    halfWidth: iron ? .795 : 1.33, landingStart, landingEnd, landingHalf, landingY }
+}
+
+function makeBridgeLanding(m, bridge) {
+  const { x, z, angle, landingHalf: w, landingStart: first, landingEnd: last, landingY: h } = bridge
+  m.at(x, 0, z, angle, a => {
+    for (let i = 0; i < 7; i++) {
+      const lo = mix(first, last, i / 7), hi = mix(first, last, (i + 1) / 7)
+      const lip = .075
+      for (const [v, end, kerb] of [[-w, -w + lip, true], [-w + lip, w - lip, false], [w - lip, w, true]]) {
+        const face = [[lo, h(lo, end), end], [hi, h(hi, end), end], [hi, h(hi, v), v], [lo, h(lo, v), v]]
+        a.quad(...face, kerb ? '#c1b4a3' : i % 2 ? '#b3a897' : '#b7ae9b', kerb ? 'stone' : 'setts', face.map(([u,,z]) => [u,z]))
+      }
+      for (const side of [-1, 1]) {
+        const v = side * w
+        const trim = [[lo,h(lo,v) - .37,v],[hi,h(hi,v) - .37,v],[hi,h(hi,v),v],[lo,h(lo,v),v]]
+        a.quad(...(side > 0 ? trim : trim.reverse()), '#a49c8d', 'stone')
+      }
+    }
+  })
+}
 export function depositTerrain(m, sampleCover) {
   const steps = [
     0,
@@ -161,6 +197,7 @@ export function streetSurfaces(m) {
         ])
       }
     }
+  for (const crossing of crossings) makeBridgeLanding(m, pedestrianBridge(crossing))
   for (const s of [-1, 1]) {
     const spans =
       s < 0

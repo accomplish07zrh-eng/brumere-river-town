@@ -9,6 +9,8 @@ const root = fileURLToPath(new URL('../', import.meta.url)),
     '.mjs': 'text/javascript',
     '.js': 'text/javascript',
     '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.json': 'application/json',
     '.jpg': 'image/jpeg',
   }
 http

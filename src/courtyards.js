@@ -5,6 +5,15 @@ import { ground, bank, quay, upper, lane, ridge, railZ, railY, tangent, pavement
 import { bench, pot, crate, barrel, leaves, planter, bike, fence } from '#lythomere/objects/brumere-everyday-objects/objects.js'
 import { signFace } from '#lythomere/atmosphere/brumere-surface-finishes/surfaces.js'
 
+const springX = -.28, springZ = lane(springX) - 4.4
+export const springCourt = {
+  x: springX, z: springZ, rx: 3.75, rz: 2.65,
+  walks: [
+    { width: 1.38, points: [[springX - 3.3, springZ], [springX - 2.8, springZ + 1.42], [springX - 2.05, lane(springX) - .25]] },
+    { width: 1.06, points: [[springX + .65, springZ - 1.35], [springX + 1.8, springZ - 2.85], [springX + 2.18, bank(springX + 2, 1) + 1.07]] },
+  ],
+}
+
 function lanePath(m, pts, width, col = '#b5a78b', mat = 'pave', dy = 0.08) {
   const samples = [pts[0]]
   for (let j = 1; j < pts.length; j++) {
@@ -327,28 +336,10 @@ export function courtyards(m, lots, ledger) {
       }
     }
   }
-  const fx = -0.28,
-    fz = lane(fx) - 4.4
-  court(m, fx, fz, 3.75, 2.65, '#bda98f', 0.1)
+  const { x: fx, z: fz, rx, rz, walks } = springCourt
+  court(m, fx, fz, rx, rz, '#bda98f', 0.1)
   orchardSpring(m, fx, fz)
-  lanePath(
-    m,
-    [
-      [fx - 3.3, fz],
-      [fx - 2.8, fz + 1.42],
-      [fx - 2.05, lane(fx) - 0.25],
-    ],
-    1.38,
-  )
-  lanePath(
-    m,
-    [
-      [fx + 0.65, fz - 1.35],
-      [fx + 1.8, fz - 2.85],
-      [fx + 2.18, bank(fx + 2, 1) + 1.07],
-    ],
-    1.06,
-  )
+  for (const walk of walks) lanePath(m, walk.points, walk.width)
   for (const xx of [-2.28, 2.19]) {
     bench(m, fx + xx, ground(fx + xx, fz) + 0.14, fz, xx < 0 ? Math.PI / 2 : -Math.PI / 2, 1.3)
     pot(m, fx + xx, ground(fx + xx, fz + 0.91) + 0.12, fz + 0.91, 0.62, 37, true)

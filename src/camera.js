@@ -30,7 +30,7 @@ function townBounds(lots) {
   home.y = 2.9
   return { home, size }
 }
-export function makeView(canvas, lots) {
+export function makeView(canvas, lots, switchResident) {
   const { home, size } = townBounds(lots)
   const west = Math.min(...lots.map(l => l.x - l.w / 2)) - 2.8,
     east = Math.max(...lots.map(l => l.x + l.w / 2)) + 2.8,
@@ -68,12 +68,23 @@ export function makeView(canvas, lots) {
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }
-  function intersect(e) {
+  let resident = null, tapTimer = 0, lastTap = null
+  let holdTimer = 0
+  function cancelHold() { clearTimeout(holdTimer); holdTimer = 0 }
+  function cancelResidentTap() {
+    clearTimeout(tapTimer)
+    tapTimer = 0
+  }
+  function pointRay(e) {
     const box = canvas.getBoundingClientRect()
     ptr.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2)
     ray.setFromCamera(ptr, camera)
+    return ray.ray
+  }
+  function intersect(e) {
+    const line = pointRay(e)
     plane.constant = -point.y
-    return ray.ray.intersectPlane(plane, new T.Vector3()) || point.clone()
+    return line.intersectPlane(plane, new T.Vector3()) || point.clone()
   }
   function zoom(k, anchor) {
     composed = false
@@ -99,21 +110,41 @@ export function makeView(canvas, lots) {
     'wheel',
     (e) => {
       e.preventDefault()
+      cancelHold()
+      cancelResidentTap()
+      resident?.gesture()
       const mult = e.deltaMode === 1 ? 16 : 1
       zoom(Math.exp(clamp(e.deltaY * mult, -165, 165) * 0.00165), intersect(e))
     },
     { passive: false },
   )
-  let lastTap = null
   on(canvas, 'pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
     canvas.setPointerCapture(e.pointerId)
-    contacts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY })
+    cancelHold()
+    const pinch = e.pointerType === 'touch' && contacts.size > 0
+    if (pinch) {
+      cancelResidentTap()
+      lastTap = null
+      for (const v of contacts.values()) v.pinch = true
+    }
+    contacts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, type:e.pointerType, pinch, dragged: false })
+    if (contacts.size === 2 && [...contacts.values()].every(v => v.type === 'touch' && !v.dragged)) {
+      holdTimer = setTimeout(() => { holdTimer = 0; switchResident?.() }, 720)
+    }
     canvas.style.cursor = 'grabbing'
   })
   on(canvas, 'pointermove', (e) => {
     const v = contacts.get(e.pointerId)
     if (!v) return
+    if (Math.hypot(e.clientX-v.x0,e.clientY-v.y0) >= 6) {cancelHold(); if (!resident) v.dragged = true}
+    if (resident && !v.dragged) {
+      if (!v.pinch && Math.hypot(e.clientX - v.x0, e.clientY - v.y0) < 6) return
+      v.dragged = true
+      lastTap = null
+      cancelResidentTap()
+      resident.gesture()
+    }
     const dx = e.clientX - v.x,
       dy = e.clientY - v.y,
       other = [...contacts.entries()].find(([id]) => id !== e.pointerId)?.[1]
@@ -138,6 +169,8 @@ export function makeView(canvas, lots) {
     limit()
   }
   function clickTo(e) {
+    cancelResidentTap()
+    resident?.gesture()
     composed = false
     const box = canvas.getBoundingClientRect(),
       sx = e.clientX - box.left,
@@ -164,19 +197,38 @@ export function makeView(canvas, lots) {
     dest = span < 10 ? Math.min(overview(), 24) : Math.max(10.7, span * 0.47)
     limit()
   }
+  function queueResidentTap(e, delay) {
+    if (!resident) return
+    const point = { clientX: e.clientX, clientY: e.clientY }
+    cancelResidentTap()
+    tapTimer = setTimeout(() => {
+      tapTimer = 0
+      resident?.tap(pointRay(point))
+    }, delay)
+  }
   on(canvas, 'pointerup', (e) => {
+    cancelHold()
     const v = contacts.get(e.pointerId)
-    if (e.pointerType === 'touch' && v && Math.hypot(v.x0 - e.clientX, v.y0 - e.clientY) < 7) {
+    const tap = v && !v.pinch && !v.dragged && Math.hypot(v.x0 - e.clientX, v.y0 - e.clientY) < 7
+    if (e.pointerType === 'touch' && tap) {
       const now = performance.now()
       if (lastTap && now - lastTap.t < 340 && Math.hypot(lastTap.x - e.clientX, lastTap.y - e.clientY) < 20) {
         clickTo(e)
         lastTap = null
-      } else lastTap = { t: now, x: e.clientX, y: e.clientY }
-    }
+      } else {
+        lastTap = { t: now, x: e.clientX, y: e.clientY }
+        queueResidentTap(e, 345)
+      }
+    } else if (tap && e.button === 0) queueResidentTap(e, 395)
     contacts.delete(e.pointerId)
     if (!contacts.size) canvas.style.cursor = 'grab'
   })
-  on(canvas, 'pointercancel', (e) => contacts.delete(e.pointerId))
+  on(canvas, 'pointercancel', (e) => {
+    cancelHold()
+    contacts.delete(e.pointerId)
+    if (!contacts.size) canvas.style.cursor = 'grab'
+    if (resident) { lastTap = null; cancelResidentTap() }
+  })
   on(canvas, 'dblclick', clickTo)
   // Fixed-direction compositions in metres. The old survey position also anchors before/after plates.
   const viewpoints = {
@@ -273,6 +325,31 @@ export function makeView(canvas, lots) {
     camera,
     jump,
     point,
+    // Photographic registration uses the ordinary lens range and the original camera bearing.
+    frame(x, y, z, height) {
+      if (![x, y, z, height].every(Number.isFinite)) return
+      composed = true
+      selected = null
+      goal.set(x, y, z)
+      dest = clamp(height, 5.4, overview())
+      limit()
+      point.copy(goal)
+      span = dest
+      apply()
+    },
+    residentInput(input) {
+      if (input === resident) return
+      resident = input
+      lastTap = null
+      cancelResidentTap()
+    },
+    trackResident(position, focus = false) {
+      goal.set(position.x, position.y + .86, position.z)
+      if (focus) dest = Math.min(dest, 13)
+      composed = true
+      selected = null
+      limit()
+    },
     get span() {
       return span
     },
@@ -296,6 +373,8 @@ export function makeView(canvas, lots) {
       apply()
     },
     dispose() {
+      cancelHold()
+      cancelResidentTap()
       abort.abort()
     },
   }

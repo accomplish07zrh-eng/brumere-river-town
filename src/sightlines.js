@@ -44,6 +44,13 @@ export function measureSightlines(scene, rooms) {
   }
   visit(scene);return field
 }
+export function townPointVisible(field, x, y, z) {
+  const i = Math.floor((x * side.x + z * side.z - left) / spacing)
+  const j = Math.floor((x * up.x + y * up.y + z * up.z - bottom) / spacing)
+  if (i < 0 || i >= columns || j < 0 || j >= rows) return true
+  const depth = x * townDirection.x + y * townDirection.y + z * townDirection.z
+  return field[j * columns + i] <= (depth + .26) * 100
+}
 export function visibleFromTown(field,p,a,b,c,sided){
   const ax=p[a],ay=p[a+1],bx=p[b],by=p[b+1],cx=p[c],cy=p[c+1]
   const facing=(bx-ax)*(cy-ay)-(cx-ax)*(by-ay)

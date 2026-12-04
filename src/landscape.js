@@ -219,17 +219,9 @@ export function groundDetails(m, lots) {
   )
   // Narrow, irregular field divisions persist on the hill and on the garden side of the river.
   fieldwall(m, nurseryWall, 0.68)
-  fieldwall(
-    m,
-    [
-      [3.7, -45.7],
-      [6.4, -46.8],
-      [9.2, -46.3],
-      [11, -45.8],
-    ],
-    0.56,
-    '#89866d',
-  )
+  // The eastern bend of Printers ascent passes between these stone ends.
+  fieldwall(m, [[3.7, -45.7], [6.4, -46.8], [7.51, -46.602]], .56, '#89866d')
+  fieldwall(m, [[8.77, -46.377], [9.2, -46.3], [11, -45.8]], .56, '#89866d')
   fieldwall(
     m,
     [
