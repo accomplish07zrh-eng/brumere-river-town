@@ -18,7 +18,7 @@
 
 沿石桥能走到另一侧河岸，从台阶可以下到水边。水文观测亭的入口与室内首层连通，进入后镜头会逐渐揭开屋顶。书铺、面包房等原有剖面仍可用观赏镜头欣赏。
 
-[初来者的实景与验收记录](docs/first-resident.md) · [璃境人物画稿和动作](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/4afb329f5b1238f5f6204a87a32b6cd62194bd7b/collection/characters/whale-maid)
+[初来者的实景与验收记录](docs/first-resident.md) · [璃境人物画稿和动作](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/9a73be418d36ded7ffe3d16b3cd953180cf657e6/collection/characters/whale-maid)
 
 ## 从源码运行
 
