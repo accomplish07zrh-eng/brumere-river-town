@@ -5,7 +5,8 @@ import { residentRadius } from './resident-world-survey.js'
 const horizontalKeys = ['KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight']
 const verticalKeys = ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown']
 const movementKeys = new Set([...horizontalKeys, ...verticalKeys, 'ShiftLeft', 'ShiftRight'])
-const walkSpeed = 1.36, runSpeed = 2.95, acceleration = 5.4, braking = 7.2
+const legacyPace = { walk: 1.36, run: 2.95 }
+const acceleration = 5.4, braking = 7.2
 const turn = (from, to) => MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI
 const floorInfo = ({ y, hint }) => ({ id: hint.id, kind: hint.kind, layer: hint.layer, y, room: hint.room })
 const placeInfo = pose => pose ? { x: pose.x, y: pose.y, z: pose.z, ground: floorInfo(pose) } : null
@@ -17,7 +18,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
   if (!pose) throw new Error('Resident spawn has no walkable surface')
   const position = new Vector3(pose.x, pose.y, pose.z), state = {
     position, speed: 0, distance: 0, facingX: 0, facingZ: 1, locomotion: 'idle', action: 'idle',
-    actionTime: 0, actionDuration: 0, actionWeight: 0, env: null, ground: floorInfo(pose),
+    actionTime: 0, actionDuration: 0, actionWeight: 0, env: null, ground: floorInfo(pose), stopping: false,
   }
   const camera = view.camera
   const forward = camera.getWorldDirection(new Vector3()).setY(0).normalize()
@@ -25,30 +26,48 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
   const velocity = new Vector3(), desired = new Vector3(), intent = new Vector3()
   const keys = new Set(), abort = new AbortController()
   let path = [], running = false, control = false, tracking = false, heading = 0
-  let art = null, untrack, loading, artStatus = loadArt ? 'pending' : 'disabled', artError, closed = false
-
-  let clip = null, queuedClip = null
+  let art = null, character = null, untrack, loading, artStatus = loadArt ? 'pending' : 'disabled', artError
+  let pace = legacyPace
+  let actionRequest = 0, actionError, clip = null, queuedClip = null
   const blendSeconds = .18
 
   function releasing() {
     if (clip && !clip.release) clip.release = { elapsed: 0, weight: state.actionWeight }
   }
+  function canPlay() {
+    return control && art && state.speed <= .045 && !hasWalkInput()
+  }
   function play(semantic) {
-    const library = art?.actions
-    if (!control || !library || !Object.hasOwn(library, semantic)) return false
-    const { duration, loop } = library[semantic]
-    if (loop || !(duration > 0) || !Number.isFinite(duration) || state.speed > .045 || hasWalkInput()) return false
-    if (clip?.name === semantic && !clip.release) return true
-    const next = { name: semantic, duration, time: 0, release: null }
-    if (clip) { queuedClip = next; releasing() }
-    else { clip = next; updateAction(0) }
+    if (!canPlay() || typeof semantic !== 'string') return false
+    const current = art
+    function start(action) {
+      if (!action || action.loop || !Number.isFinite(action.duration) || action.duration <= 0) return false
+      if (clip?.name === semantic && !clip.release) return true
+      const next = { name: semantic, duration: action.duration, time: 0, release: null }
+      if (clip) { queuedClip = next; releasing() }
+      else { clip = next; updateAction(0) }
+      return true
+    }
+    if (!current.prepareAction) {
+      const library = current.actions
+      return Boolean(library && Object.hasOwn(library, semantic) && start(library[semantic]))
+    }
+    const pending = current.prepareAction(semantic, state)
+    if (!pending) return false
+    const request = ++actionRequest
+    actionError = undefined
+    pending.then(action => {
+      if (request === actionRequest && art === current && canPlay()) start(action)
+    }, error => {
+      if (request === actionRequest && art === current) actionError = String(error?.message ?? error)
+    })
     return true
   }
   function hasWalkInput() {
     return path.length || intent.lengthSq() || horizontalKeys.some(k => keys.has(k)) || verticalKeys.some(k => keys.has(k))
   }
   function updateAction(dt) {
-    state.locomotion = state.speed < .045 ? 'idle' : state.speed >= 2.03 ? 'run' : 'walk'
+    state.locomotion = state.speed < .045 ? 'idle' : state.speed >= pace.walk + (pace.run-pace.walk)*.42 ? 'run' : 'walk'
     if (clip) {
       if (state.locomotion !== 'idle' || hasWalkInput()) { queuedClip = null; releasing() }
       clip.time = Math.min(clip.duration, clip.time + dt)
@@ -94,13 +113,16 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
     intent.set(0, 0, 0)
     running = false
     queuedClip = null
+    actionRequest++
     releasing()
   }
   function resetMotion() {
     stop()
     velocity.set(0, 0, 0)
     state.speed = 0
+    state.stopping = false
     clip = null
+    art?.resetMotion?.(state.distance)
     updateAction(0)
   }
   function releaseArt() {
@@ -122,28 +144,55 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
     releaseArt()
     changed()
   }
+  function discardArt() {
+    loading?.abort()
+    loading = null
+    artStatus = loadArt ? 'pending' : 'disabled'
+    artError = actionError = undefined
+    releaseArt()
+  }
   function showArt() {
     if (!loadArt || art || loading) return
+    const attempt = new AbortController(), { signal } = attempt, requested = character
+    loading = attempt
     artStatus = 'loading'
-    loading = Promise.resolve().then(loadArt).then(result => {
+    artError = undefined
+    Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return loadArt(requested, signal, changed)
+    }).then(result => {
       if (!result?.group?.isObject3D || typeof result.update !== 'function' || typeof result.dispose !== 'function') {
         throw new TypeError('createResidentArt must return a Three.js group, update and dispose')
       }
-      if (closed) { result.dispose(); return }
+      if (signal.aborted) { result.dispose(); return }
       art = result
+      pace = art.pace ?? legacyPace
+      art.resetMotion?.(state.distance)
       art.group.position.copy(position)
       art.group.visible = control
       world.add(art.group)
       untrack = trackShadow(art.group)
       artStatus = 'ready'
-      artError = undefined
       changed()
     }).catch(error => {
-      if (!closed) artFailed(error)
-    }).finally(() => { loading = null })
+      if (!signal.aborted) artFailed(error)
+    }).finally(() => { if (loading === attempt) loading = null })
+  }
+  function setCharacter(next) {
+    if (!loadArt || abort.signal.aborted) return false
+    if (next?.id === character?.id && next?.manifest === character?.manifest && artStatus !== 'error' &&
+        art?.group.userData.paint?.status !== 'error' && !actionError) return true
+    character = next
+    discardArt()
+    actionRequest++
+    clip = queuedClip = null
+    updateAction(0)
+    if (control) showArt()
+    changed()
+    return true
   }
   function setMode(mode, { follow = true, focus = follow } = {}) {
-    if (mode !== 'resident' && mode !== 'observe') return false
+    if (abort.signal.aborted || (mode !== 'resident' && mode !== 'observe')) return false
     const next = mode === 'resident'
     if (next === control) return true
     control = next
@@ -152,6 +201,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
     view.residentInput(control ? { tap: onTap, gesture: () => { tracking = false } } : null)
     if (tracking && focus) view.trackResident(position, true)
     if (control) showArt()
+    else if (character) discardArt()
     if (art) art.group.visible = control
     changed()
     return true
@@ -186,9 +236,10 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
     const waypoint = path[0]
     if (waypoint) {
       const remaining = Math.hypot(waypoint.x - pose.x, waypoint.z - pose.z)
-      const maximum = running ? runSpeed : walkSpeed
+      const maximum = running ? pace.run : pace.walk
       const previous = velocity.length()
       const target = path.length === 1 ? Math.min(maximum, Math.sqrt(2 * braking * remaining)) : maximum
+      if (character && target < maximum && target <= previous) state.stopping = true
       const speed = Math.max(0, previous + MathUtils.clamp(target - previous, -braking * dt, acceleration * dt))
       const length = Math.min(remaining, speed * dt), t = remaining > 0 ? length / remaining : 1
       const x = MathUtils.lerp(pose.x, waypoint.x, t), z = MathUtils.lerp(pose.z, waypoint.z, t)
@@ -210,7 +261,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
       const keyboard = lateral || onward
       desired.copy(keyboard ? right : intent)
       if (keyboard) desired.multiplyScalar(lateral).addScaledVector(forward, onward)
-      const maximum = (keyboard ? key('ShiftLeft', 'ShiftRight') : running) ? runSpeed : walkSpeed
+      const maximum = (keyboard ? key('ShiftLeft', 'ShiftRight') : running) ? pace.run : pace.walk
       if (desired.lengthSq() > 1) desired.normalize()
       desired.multiplyScalar(maximum)
       const change = desired.sub(velocity), cap = (keyboard || intent.lengthSq() ? acceleration : braking) * dt
@@ -238,7 +289,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
   }
 
   return {
-    setMode,
+    setMode, setCharacter,
     follow(enabled = true) {
       if (!control) return false
       tracking = Boolean(enabled)
@@ -288,10 +339,12 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
       return Object.fromEntries(Object.entries(nav.destinations).map(([name, p]) => [name, placeInfo(nav.nearby(p.x, p.z, .8))]))
     },
     read() {
-      const { env, position: foot, ground, ...moving } = state
-      return { mode: control ? 'resident' : 'observe', following: tracking, ...moving,
+      const { env, position: foot, ground, stopping, ...moving } = state
+      return { pace: { ...pace }, mode: control ? 'resident' : 'observe', following: tracking, ...moving,
         position: foot.toArray(), ground: { ...ground }, path: path.map(placeInfo), art: artStatus, artError,
-        visible: Boolean(art?.group.visible), paint: art?.group.userData.paint ?? null, radius: residentRadius, survey: nav.measure }
+        ...(character && { character: character.id, coverage: art?.coverage ?? {}, actionError }),
+        visible: Boolean(art?.group.visible && (art.visible ?? true)), paint: art?.group.userData.paint ?? null,
+        radius: residentRadius, survey: nav.measure }
     },
     get room() { return control ? pose.hint.room : null },
     advance(dt) {
@@ -299,7 +352,13 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
       if (dt > 0) {
         const pieces = Math.ceil(dt / .036), h = dt / pieces
         let length = 0
+        state.stopping = false
         for (let i = 0; i < pieces; i++) length += motion(h)
+        if (character) {
+          const walking = hasWalkInput()
+          state.stopping ||= !walking
+          if (walking) actionRequest++
+        }
         state.speed = length / dt
         updateAction(dt)
         position.set(pose.x, pose.y, pose.z)
@@ -316,10 +375,9 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
       catch (error) { artFailed(error) }
     },
     dispose() {
-      closed = true
       abort.abort()
       view.residentInput(null)
-      releaseArt()
+      discardArt()
     },
   }
 }

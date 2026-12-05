@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { firstResident } from './resident-source.js'
+import { firstResident, readSequenceSource } from './resident-source.js'
 import { fieldUV } from './world-domain.js'
 import { roomLightingGLSL } from './room-lighting.js'
 import { perimeterGLSL } from '#lythomere/atmosphere/brumere-surface-finishes/surfaces.js'
@@ -60,18 +60,19 @@ function skinShader(bones) {
 }
 function inkMaterial(lib, basis, air) {
   const {rig,texture}=lib, uniforms=T.UniformsUtils.merge([T.UniformsLib.lights])
-  Object.assign(uniforms,{poseBasis:basis,bindAnchor:{value:new T.Vector2(...rig.anchor)},toMetres:{value:new T.Vector2(1/rig.pixelsPerMetre,-1/(rig.pixelsPerMetre*Math.cos(T.MathUtils.degToRad(rig.projectionDegrees))))},paint:{value:texture},expr:{value:new T.Vector2()},exprMix:{value:0},exprNext:{value:new T.Vector2()},exprNextMix:{value:0},sky:air.skyLight,soil:air.horizonLight,beam:air.directLight,sun:air.sunVector,street:air.streetMap,shifts:air.streetShifts,shiftGains:air.shiftGains,lamplight:air.lamplight,skyAccess:air.skyAccess,land:air.landSurvey,haze:air.haze,townFog:air.fog})
+  if(rig)Object.assign(uniforms,{poseBasis:basis,bindAnchor:{value:new T.Vector2(...rig.anchor)},toMetres:{value:new T.Vector2(1/rig.pixelsPerMetre,-1/(rig.pixelsPerMetre*Math.cos(T.MathUtils.degToRad(rig.projectionDegrees))))}})
+  Object.assign(uniforms,{paint:{value:texture},expr:{value:new T.Vector2()},exprMix:{value:0},exprNext:{value:new T.Vector2()},exprNextMix:{value:0},sky:air.skyLight,soil:air.horizonLight,beam:air.directLight,sun:air.sunVector,street:air.streetMap,shifts:air.streetShifts,shiftGains:air.shiftGains,lamplight:air.lamplight,skyAccess:air.skyAccess,land:air.landSurvey,haze:air.haze,townFog:air.fog})
   uniforms.insideRoom={value:0}
   const m=new T.ShaderMaterial({uniforms,lights:true,side:T.DoubleSide,depthWrite:true,alphaToCoverage:true,
     vertexShader:`#include <common>
     #include <shadowmap_pars_vertex>
-    ${skinShader(rig.boneNames.length)}
+    ${rig ? skinShader(rig.boneNames.length) : ''}
     varying vec3 inkWorld; varying vec3 inkShape; varying vec3 inkNormal; varying vec2 paintUV; varying float hasExpression;
-    void main(){vec3 p=paintedPosition();vec4 worldPosition=modelMatrix*vec4(p,1.);
-      vec3 lobe=normalize(vec3(clamp((paper.x-bindAnchor.x)/225.,-.78,.78),.35+.44*(1.-clamp((paper.y-130.)/620.,0.,1.)),.83));
+    void main(){vec3 p=${rig ? 'paintedPosition()' : 'position'};vec4 worldPosition=modelMatrix*vec4(p,1.);
+      vec3 lobe=normalize(vec3(${rig ? 'clamp((paper.x-bindAnchor.x)/225.,-.78,.78),.35+.44*(1.-clamp((paper.y-130.)/620.,0.,1.))' : 'clamp(p.x/.44,-.78,.78),.35+.44*clamp(p.y/1.45,0.,1.)'},.83));
       inkNormal=normalize(mat3(modelMatrix)*lobe);vec3 transformedNormal=mat3(viewMatrix)*inkNormal;
       #include <shadowmap_vertex>
-      inkWorld=worldPosition.xyz;inkShape=p;paintUV=uv;hasExpression=faceSlot;gl_Position=projectionMatrix*viewMatrix*worldPosition;
+      inkWorld=worldPosition.xyz;inkShape=p;paintUV=uv;hasExpression=${rig ? 'faceSlot' : '0.'};gl_Position=projectionMatrix*viewMatrix*worldPosition;
     }`,
     fragmentShader:`#include <common>
     #include <packing>
@@ -100,9 +101,11 @@ function inkMaterial(lib, basis, air) {
   // The town's shadow cache reuses this same texture and deforming outline.
   m.map=texture;m.alphaTest=.37;m.shadowSide=T.DoubleSide
   const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,map:texture,alphaTest:.37,side:T.DoubleSide})
-  depth.onBeforeCompile=s=>{for(const k of ['poseBasis','bindAnchor','toMetres'])s.uniforms[k]=uniforms[k]
-    s.vertexShader=skinShader(rig.boneNames.length)+'\n'+s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=paintedPosition();')}
-  depth.customProgramCacheKey=()=>'painted-depth-'+rig.boneNames.length
+  if(rig){
+    depth.onBeforeCompile=s=>{for(const k of ['poseBasis','bindAnchor','toMetres'])s.uniforms[k]=uniforms[k]
+      s.vertexShader=skinShader(rig.boneNames.length)+'\n'+s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=paintedPosition();')}
+    depth.customProgramCacheKey=()=>'painted-depth-'+rig.boneNames.length
+  }
   return {m,depth,uniforms}
 }
 function footShade() {
@@ -112,7 +115,21 @@ function footShade() {
     fragmentShader:'varying vec2 st;void main(){vec2 q=(st-.5)*2.;float a=max(0.,exp(-dot(q,q)*3.7)-.029);gl_FragColor=vec4(.035,.040,.057,.29*a);}'})
   const mesh=new T.Mesh(g,m);mesh.position.y=.012;mesh.name='Shadow beneath the soles';return mesh
 }
-export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitters,source=firstResident}) {
+function residentStage(camera, name) {
+  const group=new T.Group(), actor=new T.Group(), shadow=footShade(); group.name=name;group.add(actor,shadow)
+  const gaze=camera.getWorldDirection(new T.Vector3()).multiplyScalar(-1).setY(0).normalize(),right=new T.Vector3(gaze.z,0,-gaze.x)
+  actor.rotation.y=Math.atan2(gaze.x,gaze.z);shadow.rotation.y=actor.rotation.y
+  return {group,actor,shadow,gaze,right}
+}
+export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitters,source=firstResident,character,signal,changed}) {
+  if(character){
+    const {createSequenceArt}=await import('./resident-sequence.js')
+    const sequence=await readSequenceSource(character,signal)
+    signal?.throwIfAborted()
+    const materials=inkMaterial({texture:null},null,air)
+    Object.assign(materials.uniforms,{roomGrid,roomEmitters})
+    return createSequenceArt({camera,renderer,source:sequence,materials,stage:residentStage(camera,sequence.id),changed})
+  }
   let libraries=shared.get(renderer)
   if(!libraries){libraries=new Map();shared.set(renderer,libraries)}
   let entry=libraries.get(source)
@@ -122,9 +139,7 @@ export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitte
   try{lib=await entry.loading}catch(e){if(--entry.users===0)libraries.delete(source);throw e}
   const {rig,views}=lib, player=source.makePose(rig,lib.motions), basis={value:new Float32Array(rig.boneNames.length*4)}
   const {m,depth,uniforms}=inkMaterial(lib,basis,air);Object.assign(uniforms,{roomGrid,roomEmitters})
-  const group=new T.Group(), actor=new T.Group(), shadow=footShade(); group.name='First resident';group.add(actor,shadow)
-  const gaze=camera.getWorldDirection(new T.Vector3()).multiplyScalar(-1).setY(0).normalize(),right=new T.Vector3(gaze.z,0,-gaze.x)
-  actor.rotation.y=Math.atan2(gaze.x,gaze.z);shadow.rotation.y=actor.rotation.y
+  const {group,actor,shadow,gaze,right}=residentStage(camera,'First resident')
   const meshes=views.map(v=>{const mesh=new T.Mesh(v.geometry,m);mesh.receiveShadow=true;mesh.castShadow=true;mesh.customDepthMaterial=depth;mesh.visible=false;mesh.name='Paint / '+v.angle;actor.add(mesh);return mesh})
   const ndc=new T.Vector3();let selected=-1,elapsed=0,closed=false,artFrame=0,shadowTime=0
   function update(dt,state){
@@ -142,7 +157,7 @@ export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitte
     if(!changed&&elapsed<interval)return
     const elapsedForShadow=elapsed
     let remaining=elapsed;do{const step=Math.min(.1,remaining);player.advance(step,state,wind);remaining-=step}while(remaining>.00001)
-    elapsed=0;const v=views[selected],pose=player.solve(v);artFrame++
+    elapsed=0;const v=views[selected],pose=player.solve(v,angle);artFrame++
     for(let i=0;i<rig.boneNames.length;i++){
       const c=Math.cos(pose.angle[i]),s=Math.sin(pose.angle[i]),[bx,by]=v.rest[i],j=i*4
       basis.value[j]=c;basis.value[j+1]=s;basis.value[j+2]=pose.x[i]-c*bx+s*by;basis.value[j+3]=pose.y[i]-s*bx-c*by
@@ -157,7 +172,9 @@ export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitte
     if(changed || shadowTime>=1/12){meshes[selected].userData.shadowPose=artFrame;shadowTime=0}
     group.userData.paint={view:v.angle,expression:pose.expression,frame:artFrame}
   }
-  return {group,update,actions:Object.fromEntries(Object.entries(lib.motions.clips).map(([k,v])=>[k,{duration:v.duration,loop:!!v.loop}])),dispose(){
+  const {walk,run}=lib.motions.locomotion
+  const pace=walk.speed>0 && run.speed>walk.speed ? {walk:walk.speed,run:run.speed} : undefined
+  return {group,update,pace,actions:Object.fromEntries(Object.entries(lib.motions.clips).map(([k,v])=>[k,{duration:v.duration,loop:!!v.loop}])),dispose(){
     if(closed)return;closed=true;group.removeFromParent();shadow.geometry.dispose();shadow.material.dispose();depth.dispose();m.dispose()
     if(--entry.users===0){lib.dispose();libraries.delete(source)}
   }}

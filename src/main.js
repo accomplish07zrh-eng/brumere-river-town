@@ -106,7 +106,21 @@ const shadows = cacheTownShadows(renderer, scene, lights.key, [
   ...barometerCasters, ...clockAndBirds, ...cars, wheel, ...boats, ...ledger.rooms.map((r) => r.group),
 ])
 const params = new URLSearchParams(location.search),
-  study = params.get('study') === '1'
+  study = params.get('study') === '1',
+  characterManifest = params.get('characters') ?? './characters.json',
+  residentArtEnabled = !(study && params.get('residentArt') === '0')
+let character = characterSelection(params.get('character'), characterManifest)
+function characterSelection(id, manifest) {
+  if (id === null) return null
+  if (manifest.trim()) {
+    try {
+      const url = new URL(manifest, document.baseURI)
+      url.hash = ''
+      manifest = url.href
+    } catch { /* Report invalid URLs through the asset loader. */ }
+  }
+  return { id, manifest }
+}
 let forcedHour = params.has('hour') ? Number(params.get('hour')) : null,
   forcedWeather = params.get('weather'),
   t = Number(params.get('moment')) || 0,
@@ -149,13 +163,17 @@ async function setResidentMode(mode, options) {
     const result = await createResidentWorld({
       roots: walkingRoots, lots, world: scene, view,
       visibleFloor: p => townPointVisible(sightlines, p.x, p.y, p.z),
-      loadArt: study && params.get('residentArt') === '0' ? null : () => import('./resident-art.js').then(({ createResidentArt }) =>
-        createResidentArt({ camera: view.camera, renderer, air, roomGrid, roomEmitters })),
+      loadArt: residentArtEnabled ? (character, signal, changed) => import('./resident-art.js').then(({ createResidentArt }) =>
+        createResidentArt({ camera: view.camera, renderer, air, roomGrid, roomEmitters, character, signal, changed })) : null,
       trackShadow: shadows.addMovingRoot,
       changed: () => { dirty = true },
     })
-    if(closed) result.dispose()
-    else resident=result
+    if (closed) result.dispose()
+    else {
+      resident = result
+      resident.setCharacter(character)
+      residentFailure = undefined
+    }
   }).catch(error => {
     residentFailure = String(error?.message ?? error)
     residentStart = null
@@ -173,7 +191,7 @@ window.addEventListener('keydown', event => {
 }, { signal: modeKeys.signal })
 window.brumeResident = {
   setMode: setResidentMode,
-  read: () => resident?.read() ?? { mode: 'observe', art: 'unloaded', error: residentFailure },
+  read: () => resident?.read() ?? { mode: 'observe', art: 'unloaded', error: residentFailure, ...(character && { character: character.id }) },
   destinations: () => resident?.destinations() ?? {},
   go: (name, options) => resident?.go(name, options) ?? false,
   moveTo: (x, z, options) => resident?.moveTo(x, z, options) ?? false,
@@ -312,6 +330,11 @@ function startFrames() {
 prepared.then(startFrames, startFrames)
 if (study)
   window.brumeStudy = {
+    selectCharacter(id, manifest = characterManifest) {
+      if (closed || !residentArtEnabled || (id !== null && (typeof id !== 'string' || !id.trim() || typeof manifest !== 'string' || !manifest.trim()))) return false
+      character = characterSelection(id, manifest)
+      return resident?.setCharacter(character) ?? true
+    },
     shelterAt: daylightSurvey.sample,
     screenFor(style) {
       const l = lots.find((l) => l.style === style && l.hero)

@@ -18,7 +18,7 @@
 
 沿石桥能走到另一侧河岸，从台阶可以下到水边。水文观测亭的入口与室内首层连通，进入后镜头会逐渐揭开屋顶。书铺、面包房等原有剖面仍可用观赏镜头欣赏。
 
-[初来者的实景与验收记录](docs/first-resident.md) · [璃境人物画稿和动作](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/9a73be418d36ded7ffe3d16b3cd953180cf657e6/collection/characters/whale-maid)
+[初来者的实景与验收记录](docs/first-resident.md) · [璃境人物画稿和动作](https://github.com/accomplish07zrh-eng/LYTHOMERE/tree/a53d70782bec13069910234fed9cc8ecadab9995/collection/characters/whale-maid)
 
 ## 从源码运行
 
@@ -38,6 +38,22 @@ npm run build
 ```
 
 构建会将三维场景、所用美术资产和预计算数据写入 `dist/index.html`。该文件可以单独复制到其他电脑打开。源码与离线版共用同一套场景。
+
+## 验证外部角色动作
+
+在本地游戏服务可读取的目录中解压人物运行包。`delivery/` 中每段的 `clip.json`、引用的图集和同目录的 `locomotion.json` 应一起保留。在游戏仓库根目录运行以下命令。
+
+```sh
+node tools/resident-clip-manifest.mjs ./delivery
+npm start
+```
+
+打开 `http://127.0.0.1:4173/?character=whale-maid&characters=/delivery/characters.json`，按 R 进入人物模式。角色 ID 从清单选择，路径按实际解压位置调整。`walk` 和 `run` 使用累计地面距离驱动步态，角色速度、画布尺寸与落脚位置从素材中读取。每段图集按需加载，同一张图集由场景中的实例共享。默认的独立 HTML 自带鲸鱼娘和完整镇景，外部人物可通过同源本地服务接入。
+
+```sh
+node --test src/resident-sequence.test.js
+node tools/resident-cast-study.mjs http://127.0.0.1:4173/ /delivery/characters.json ./captures/cast
+```
 
 ## 游戏与馆藏
 
