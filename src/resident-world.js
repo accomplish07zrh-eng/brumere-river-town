@@ -17,6 +17,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
   let pose = nav.nearby(spawn.x, spawn.z, 2)
   if (!pose) throw new Error('Resident spawn has no walkable surface')
   const position = new Vector3(pose.x, pose.y, pose.z), state = {
+    floorNormal: new Vector3(0, 1, 0),
     position, speed: 0, distance: 0, facingX: 0, facingZ: 1, locomotion: 'idle', action: 'idle',
     actionTime: 0, actionDuration: 0, actionWeight: 0, env: null, ground: floorInfo(pose), stopping: false,
   }
@@ -25,7 +26,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
   const right = new Vector3(-forward.z, 0, forward.x)
   const velocity = new Vector3(), desired = new Vector3(), intent = new Vector3()
   const keys = new Set(), abort = new AbortController()
-  let path = [], running = false, control = false, tracking = false, heading = 0
+  let path = [], running = false, control = false, tracking = false, heading = 0, lastFloor
   let art = null, character = null, untrack, loading, artStatus = loadArt ? 'pending' : 'disabled', artError
   let pace = legacyPace
   let actionRequest = 0, actionError, clip = null, queuedClip = null
@@ -339,7 +340,7 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
       return Object.fromEntries(Object.entries(nav.destinations).map(([name, p]) => [name, placeInfo(nav.nearby(p.x, p.z, .8))]))
     },
     read() {
-      const { env, position: foot, ground, stopping, ...moving } = state
+      const { env, position: foot, ground, stopping, floorNormal, ...moving } = state
       return { pace: { ...pace }, mode: control ? 'resident' : 'observe', following: tracking, ...moving,
         position: foot.toArray(), ground: { ...ground }, path: path.map(placeInfo), art: artStatus, artError,
         ...(character && { character: character.id, coverage: art?.coverage ?? {}, actionError }),
@@ -369,6 +370,10 @@ export async function createResidentWorld({ roots, lots, world, view, visibleFlo
     },
     render(dt, env) {
       if (!control || !art) return
+      if (pose !== lastFloor) {
+        nav.floorNormal(pose, state.floorNormal)
+        lastFloor = pose
+      }
       state.env = env
       art.group.position.copy(position)
       try { art.update(dt, state) }

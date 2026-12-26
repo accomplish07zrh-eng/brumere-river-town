@@ -122,18 +122,22 @@ void main() {
   vec2 current = vec2(world.x, across);
   float eddy = noise2(current * vec2(.20, .31) - vec2(t * .046, 0.));
   float longWave = across * 2.63 + world.x * .56 + eddy * 3.6 - t * 1.13;
-  float shortWave = across * 7.5 - world.x * 1.74 + eddy * 4.4;
+  // Carry the small crosswind ripples downstream at the speed of the eddies.
+  float shortWave = across * 7.5 - (world.x - t * .23) * 1.74 + eddy * 4.4;
   float fetch = dot(windVector, acrossFlow);
+  float windSpeed = length(windVector);
   float chop = mix(sin(shortWave + t * 1.74), sin(shortWave - t * 1.74), smoothstep(-.36, .36, fetch));
   chop *= 1. - smoothstep(.75, 2.7, fwidth(shortWave));
   float swell = sin(longWave) * (1. - smoothstep(.95, 3.1, fwidth(longWave)));
   vec2 slope = vec2(.21, .98) * swell * (.013 + .010 * eddy) + vec2(-.72, .69) * chop * .013;
   slope = (slope.x * vec2(1., grade) * alongScale + slope.y * acrossFlow)
-        * mix(.48, 1., openWater) * (.72 + .47 * length(windVector));
+        * mix(.48, 1., openWater) * (.72 + .47 * windSpeed);
   vec2 footprint = fwidth(world.xz);
   float pixel = max(footprint.x, footprint.y);
-  if (rainfall > .015 && pixel < .19) {
-    slope += rainSlope(world.xz) * (1. - smoothstep(.045, .19, pixel));
+  // The rain rings are only 6.6 cm apart. Let the broader rain reflection
+  // take over as soon as the camera can no longer resolve individual crests.
+  if (rainfall > .015 && pixel < .055) {
+    slope += rainSlope(world.xz) * (1. - smoothstep(.017, .055, pixel));
   }
   vec3 N = normalize(vec3(-slope.x, 1., -slope.y));
   // Parallel sight lines from the town's orthographic camera.
@@ -151,10 +155,11 @@ void main() {
   float shelf = 1.10 + .42 * turn;
   float depth = .12 + .73 * smoothstep(.03, shelf, shore)
                     + 2.19 * smoothstep(.53, 3.67 + .62 * turn, shore);
+  float waterline = shore;
   if (across > 0. && world.x > -2.12 && world.x < 4.82) {
     float exposed = gaugeShoal(world.x);
-    float beyond = max(0., shore - exposed * alongScale);
-    float shallow = .025 + .35 * beyond + .35 * beyond * beyond;
+    waterline = max(0., shore - exposed * alongScale);
+    float shallow = .025 + .35 * waterline + .35 * waterline * waterline;
     depth = mix(depth,min(depth,shallow),smoothstep(.02,.64,exposed));
   }
   vec3 bedRay = refract(-V, N, 1. / ior);
@@ -164,7 +169,10 @@ void main() {
   if (depth < 1.7 && pixel < .36) {
     float detail = (1. - smoothstep(.08, .36, pixel)) * (1. - smoothstep(1., 1.7, depth));
     float silt = noise2(bed * vec2(3.7, 5.2));
-    float stones = noise2(bed * vec2(14.7, 20.2) + silt * 1.6);
+    float stones = .5;
+    if (pixel < .08) {
+      stones = mix(noise2(bed * vec2(14.7, 20.2) + silt * 1.6), .5, smoothstep(.02, .08, pixel));
+    }
     grain = mix(.5, .66*silt + .48*stones, detail);
   }
   vec3 bedAlbedo = vec3(.33, .286, .222) * (.65 + .38 * sediment + .28 * grain);
@@ -199,6 +207,17 @@ void main() {
   float lobe = mix(109., 66., rainfall);
   color += (.24 - .064 * rainfall) * (glint * glintLobe(N, V, keyDirection, lobe) * visibility
                                      + otherRadiance * glintLobe(N, V, otherDirection, lobe));
+  // Foam follows the gravel shelf and drifts downstream. It scatters the same
+  // light as the banks, including the shadows cast by bridges at night.
+  if (waterline < .58 && pixel < .16) {
+    float patches = noise2(vec2(world.x * 2.7 - t * .46, waterline * 5.4 + across * .5 + .19 * swell));
+    float fringe = 1. - smoothstep(.14, .54, waterline + .04 * swell);
+    float foam = fringe * smoothstep(.45, .81, patches + .10 * windSpeed + .06 * chop)
+               * (.025 + .056 * smoothstep(.25, 1.4, windSpeed) + .035 * rainfall)
+               * (1. - smoothstep(.05, .16, pixel));
+    vec3 foamLight = vec3(.68, .78, .74) * (skylight + keyLight + otherLight) / PI;
+    color = mix(color, foamLight, foam);
+  }
   color = mix(color, fogTone, max(outskirts(world), haze * .018));
   gl_FragColor = vec4(color, 1.);
   #include <tonemapping_fragment>
@@ -247,7 +266,7 @@ export function watercourse(scene, lanterns) {
   const mat = new T.ShaderMaterial({ uniforms, lights: true, vertexShader, fragmentShader })
   const water = new T.Mesh(geometry, mat)
   water.receiveShadow = true
-  water.name = 'Brum猫re 路 moving water'
+  water.name = 'Brumère · moving water'
   scene.add(water)
   const { uniforms: reflectionUniforms, ...mirror } = riverMirror(scene, water, surfaceY, maxReflectionShift + maxRainSpread)
   Object.assign(uniforms, reflectionUniforms)

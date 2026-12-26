@@ -123,7 +123,7 @@ function atlasLoader(renderer) {
 
 export function createSequenceArt({ camera, renderer, source, materials, stage, changed }) {
   const { id, pixelsPerMetre, strideMetres, sources } = source
-  const { group, actor, shadow, gaze, right } = stage
+  const { group, actor, shadow, gaze, right, adapt } = stage
   const { m, depth, uniforms } = materials
   const abort = new AbortController(), { signal } = abort
   const atlas = atlasLoader(renderer)
@@ -138,7 +138,9 @@ export function createSequenceArt({ camera, renderer, source, materials, stage, 
   Object.freeze(coverage)
   const projection = source.projectionDegrees ?? T.MathUtils.radToDeg(Math.asin(Math.abs(camera.getWorldDirection(new T.Vector3()).y)))
   const vertical = pixelsPerMetre * Math.cos(T.MathUtils.degToRad(projection))
-  const geometry = new T.PlaneGeometry(1, 1)
+  // Sample the same rounded profile as the rig, even for cropped atlas frames.
+  const columns = 12, rows = 16
+  const geometry = new T.PlaneGeometry(1, 1, columns, rows)
   // Keep one bound for the shadow cache and grow it as registered canvases are loaded.
   geometry.boundingBox = new T.Box3(new T.Vector3(), new T.Vector3())
   geometry.boundingSphere = new T.Sphere()
@@ -165,7 +167,7 @@ export function createSequenceArt({ camera, renderer, source, materials, stage, 
       bundle.status = 'ready'
       const x = -clip.pivot[0] / pixelsPerMetre, y = clip.pivot[1] / vertical
       geometry.boundingBox.expandByPoint(new T.Vector3(x, y - clip.height / vertical, 0))
-      geometry.boundingBox.expandByPoint(new T.Vector3(x + clip.width / pixelsPerMetre, y, 0))
+      geometry.boundingBox.expandByPoint(new T.Vector3(x + clip.width / pixelsPerMetre, y + .1, .14))
       geometry.boundingBox.getBoundingSphere(geometry.boundingSphere)
       changed()
     }).catch(error => {
@@ -191,8 +193,14 @@ export function createSequenceArt({ camera, renderer, source, materials, stage, 
     const u0 = x / page.width, u1 = (x + width) / page.width
     const v0 = 1 - (y + height) / page.height, v1 = 1 - y / page.height
     const { position, uv } = geometry.attributes
-    position.array.set([left, top, 0, right, top, 0, left, bottom, 0, right, bottom, 0])
-    uv.array.set([u0, v1, u1, v1, u0, v0, u1, v0])
+    for (let row = 0, i = 0; row <= rows; row++) {
+      const y = T.MathUtils.lerp(top, bottom, row / rows)
+      const v = T.MathUtils.lerp(v1, v0, row / rows)
+      for (let col = 0; col <= columns; col++, i++) {
+        position.setXY(i, T.MathUtils.lerp(left, right, col / columns), y)
+        uv.setXY(i, T.MathUtils.lerp(u0, u1, col / columns), v)
+      }
+    }
     position.needsUpdate = uv.needsUpdate = true
     m.map = depth.map = uniforms.paint.value = page.texture
     mesh.userData.shadowPose = ++shadowFrame
@@ -221,6 +229,7 @@ export function createSequenceArt({ camera, renderer, source, materials, stage, 
     },
     resetMotion(distance) { motion.reset(distance); idleTime = 0; lastAction = undefined },
     update(dt, state) {
+      uniforms.insideRoom.value = adapt(dt, state)
       const direction = selected = directionFor(state)
       const stopBundle = bundles.get(`stopping/${direction}`)
       const { phase, stop } = motion.advance(dt, state)
@@ -253,7 +262,6 @@ export function createSequenceArt({ camera, renderer, source, materials, stage, 
         return display(bundle.status === 'loading' && Boolean(previousBundle), { ...report, status: bundle.status, error: bundle.error, heldDirection: previousBundle?.direction })
       }
       const { clip } = bundle
-      uniforms.insideRoom.value = state.ground?.room ? 1 : 0
       if (!gaits.includes(action) && action !== 'stopping') {
         idleTime += dt
         const elapsed = action === 'idle' ? idleTime * 1000 / clip.durationMs : state.actionTime / state.actionDuration

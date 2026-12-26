@@ -35,16 +35,23 @@ vec4 columnAt(vec2 uv, float depth) {
   return weights>1.e-4?result/weights:closest;
 }
 float contact(vec3 p, vec3 normal) {
+  vec2 resolution = vec2(textureSize(depthMap, 0));
+  vec2 pixel = field / resolution;
+  // At room scale, bring the innermost sample close to chair legs and door jambs.
+  float inner = clamp(2. * pixel.y, .035, .11);
   float occlusion = 0.;
   for (int k = 0; k < 8; k++) {
     float f = float(k), angle = f * 2.39996 + .35;
-    float radius = .11 + .80 * pow((f + .5) / 8., 1.21);
-    vec2 uv = v + vec2(cos(angle), sin(angle)) * radius / field;
+    float radius = inner + (.91 - inner) * pow((f + .5) / 8., 1.21);
+    // Use the actual depth texel's centre so a flat slope cannot shade itself.
+    vec2 uv = v + round(vec2(cos(angle), sin(angle)) * radius / pixel) / resolution;
+    if (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) continue;
     vec3 diff = atPoint(uv) - p;
     float distance = max(.002, length(diff));
     occlusion += max(0., dot(normal, diff / distance) - .115) * clamp(1. - distance / (.72 + radius * 1.45), 0., 1.);
   }
-  return clamp(occlusion * .17, 0., .29);
+  // A derivative across a silhouette can span several metres in a single pixel.
+  return clamp(occlusion * .17, 0., .29) * smoothstep(.055, .20, normal.z);
 }
 vec3 finishScene(vec3 color) {
   vec3 p = atPoint(v);

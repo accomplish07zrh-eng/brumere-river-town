@@ -1,9 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Box3, OrthographicCamera, Vector3 } from 'three'
+import { residentStage } from './resident-art.js'
 import { residentAssetURL } from './resident-source.js'
 import { sequenceFrame, sequenceMotion } from './resident-sequence.js'
 
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} ≠ ${expected}`)
+
+test('the foot shadow contracts along both ground axes and recovers on level ground', () => {
+  const { shadow, adapt } = residentStage(new OrthographicCamera(), 'Test resident')
+  const footprint = () => new Box3().setFromObject(shadow).getSize(new Vector3())
+  const original = footprint()
+  for (const [ground, width, depth] of [
+    [{ kind: 'bridge' }, .92, .82],
+    [{ kind: 'steps' }, .78, .68],
+    [{ kind: 'room', room: 'gaugehouse' }, .82, .72],
+    [{ kind: 'ground' }, 1, 1],
+  ]) {
+    for (let i = 0; i < 20; i++) adapt(.1, { ground })
+    const size = footprint()
+    closeTo(size.x / original.x, width)
+    closeTo(size.z / original.z, depth)
+  }
+})
 
 test('resident asset paths resolve from the referring JSON on the same origin', () => {
   const file = new URL('http://localhost:4173/study/characters.json')

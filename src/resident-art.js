@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { firstResident, readSequenceSource } from './resident-source.js'
 import { fieldUV } from './world-domain.js'
+import { townDirection } from './sightlines.js'
 import { roomLightingGLSL } from './room-lighting.js'
 import { perimeterGLSL } from '#lythomere/atmosphere/brumere-surface-finishes/surfaces.js'
 
@@ -60,15 +61,29 @@ function skinShader(bones) {
 }
 function inkMaterial(lib, basis, air) {
   const {rig,texture}=lib, uniforms=T.UniformsUtils.merge([T.UniformsLib.lights])
+  // Give the painted layers a curved surface along the town's fixed sightline.
+  // Moving parallel to that ray preserves the drawing and its registered soles.
+  const slope=townDirection.y/Math.hypot(townDirection.x,townDirection.z)
+  const shape=`${rig ? skinShader(rig.boneNames.length) : ''}
+    vec3 residentPosition() {
+      vec3 p=${rig ? 'paintedPosition()' : 'position'};
+      float head=smoothstep(.76,1.02,p.y)*(1.-smoothstep(1.23,1.49,p.y));
+      float body=smoothstep(.05,.32,p.y)*(1.-smoothstep(.62,.92,p.y));
+      float width=.24+.12*head+.055*body;
+      float roundness=max(0.,1.-p.x*p.x/(width*width));
+      float relief=(.095*body+.125*head)*roundness*roundness;
+      return p+vec3(0.,${slope},1.)*relief;
+    }`
   if(rig)Object.assign(uniforms,{poseBasis:basis,bindAnchor:{value:new T.Vector2(...rig.anchor)},toMetres:{value:new T.Vector2(1/rig.pixelsPerMetre,-1/(rig.pixelsPerMetre*Math.cos(T.MathUtils.degToRad(rig.projectionDegrees))))}})
   Object.assign(uniforms,{paint:{value:texture},expr:{value:new T.Vector2()},exprMix:{value:0},exprNext:{value:new T.Vector2()},exprNextMix:{value:0},sky:air.skyLight,soil:air.horizonLight,beam:air.directLight,sun:air.sunVector,street:air.streetMap,shifts:air.streetShifts,shiftGains:air.shiftGains,lamplight:air.lamplight,skyAccess:air.skyAccess,land:air.landSurvey,haze:air.haze,townFog:air.fog})
   uniforms.insideRoom={value:0}
   const m=new T.ShaderMaterial({uniforms,lights:true,side:T.DoubleSide,depthWrite:true,alphaToCoverage:true,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
     vertexShader:`#include <common>
     #include <shadowmap_pars_vertex>
-    ${rig ? skinShader(rig.boneNames.length) : ''}
+    ${shape}
     varying vec3 inkWorld; varying vec3 inkShape; varying vec3 inkNormal; varying vec2 paintUV; varying float hasExpression;
-    void main(){vec3 p=${rig ? 'paintedPosition()' : 'position'};vec4 worldPosition=modelMatrix*vec4(p,1.);
+    void main(){vec3 p=residentPosition();vec4 worldPosition=modelMatrix*vec4(p,1.);
       vec3 lobe=normalize(vec3(${rig ? 'clamp((paper.x-bindAnchor.x)/225.,-.78,.78),.35+.44*(1.-clamp((paper.y-130.)/620.,0.,1.))' : 'clamp(p.x/.44,-.78,.78),.35+.44*clamp(p.y/1.45,0.,1.)'},.83));
       inkNormal=normalize(mat3(modelMatrix)*lobe);vec3 transformedNormal=mat3(viewMatrix)*inkNormal;
       #include <shadowmap_vertex>
@@ -93,6 +108,7 @@ function inkMaterial(lib, basis, air) {
       vec4 lampData=texture2D(street,fieldCoord);float pool=dot(texture2D(shifts,fieldCoord),shiftGains)*lamplight*exp(-.47*max(0.,lift-.35));
       vec3 lamps=mix(vec3(.99,.78,.52),vec3(1.,.52,.25),lampData.a)*pool;
       vec3 illumination=(sky*.64+soil*.22)*(.30+.70*openSky)*(1.-.29*insideRoom)+beam*key*.36*(1.-.80*insideRoom)+lamps*.70+workingLight(inkWorld,n)*.72;
+      illumination*=mix(.84,1.,smoothstep(.0,.24,inkShape.y));
       vec3 col=ink.rgb*illumination;float fog=clamp(max(outskirts(inkWorld)*.998,smoothstep(18.,126.,-inkWorld.z)*(.055+haze*.31))+haze*.037,0.,1.);
       gl_FragColor=vec4(mix(col,townFog,fog),alpha);
       #include <tonemapping_fragment>
@@ -101,11 +117,11 @@ function inkMaterial(lib, basis, air) {
   // The town's shadow cache reuses this same texture and deforming outline.
   m.map=texture;m.alphaTest=.37;m.shadowSide=T.DoubleSide
   const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,map:texture,alphaTest:.37,side:T.DoubleSide})
-  if(rig){
-    depth.onBeforeCompile=s=>{for(const k of ['poseBasis','bindAnchor','toMetres'])s.uniforms[k]=uniforms[k]
-      s.vertexShader=skinShader(rig.boneNames.length)+'\n'+s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=paintedPosition();')}
-    depth.customProgramCacheKey=()=>'painted-depth-'+rig.boneNames.length
+  depth.onBeforeCompile=s=>{
+    if(rig) for(const k of ['poseBasis','bindAnchor','toMetres'])s.uniforms[k]=uniforms[k]
+    s.vertexShader=shape+'\n'+s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=residentPosition();')
   }
+  depth.customProgramCacheKey=()=>'painted-depth-'+(rig?.boneNames.length ?? 0)
   return {m,depth,uniforms}
 }
 function footShade() {
@@ -115,11 +131,30 @@ function footShade() {
     fragmentShader:'varying vec2 st;void main(){vec2 q=(st-.5)*2.;float a=max(0.,exp(-dot(q,q)*3.7)-.029);gl_FragColor=vec4(.035,.040,.057,.29*a);}'})
   const mesh=new T.Mesh(g,m);mesh.position.y=.012;mesh.name='Shadow beneath the soles';return mesh
 }
-function residentStage(camera, name) {
+export function residentStage(camera, name) {
   const group=new T.Group(), actor=new T.Group(), shadow=footShade(); group.name=name;group.add(actor,shadow)
   const gaze=camera.getWorldDirection(new T.Vector3()).multiplyScalar(-1).setY(0).normalize(),right=new T.Vector3(gaze.z,0,-gaze.x)
   actor.rotation.y=Math.atan2(gaze.x,gaze.z);shadow.rotation.y=actor.rotation.y
-  return {group,actor,shadow,gaze,right}
+  const up=new T.Vector3(0,1,0)
+  let actorScale=1, shadowWidth=1, shadowDepth=1, indoor=0, doorway=0
+  function adapt(dt,state) {
+    const kind=state.ground?.kind, room=Boolean(state.ground?.room)
+    const targetScale=room ? .97 : kind==='steps' ? .985 : kind==='bridge' ? .99 : 1
+    const targetWidth=room ? .82 : kind==='steps' ? .78 : kind==='bridge' ? .92 : 1
+    const targetDepth=room ? .72 : kind==='steps' ? .68 : kind==='bridge' ? .82 : 1
+    const k=1-Math.exp(-Math.min(.12,Math.max(0,dt))*12)
+    actorScale += (targetScale-actorScale)*k
+    shadowWidth += (targetWidth-shadowWidth)*k
+    shadowDepth += (targetDepth-shadowDepth)*k
+    indoor += (Number(room)-indoor)*k
+    doorway += (Number(state.ground?.id==='gauge-threshold')-doorway)*k
+    actor.scale.set(actorScale*(1-.08*doorway),actorScale,actorScale)
+    // footShade rotates the geometry itself onto the XZ plane.
+    shadow.scale.set(shadowWidth,1,shadowDepth)
+    shadow.quaternion.setFromUnitVectors(up,state.floorNormal ?? up).multiply(actor.quaternion)
+    return indoor
+  }
+  return {group,actor,shadow,gaze,right,adapt}
 }
 export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitters,source=firstResident,character,signal,changed}) {
   if(character){
@@ -139,11 +174,11 @@ export async function createResidentArt({camera,renderer,air,roomGrid,roomEmitte
   try{lib=await entry.loading}catch(e){if(--entry.users===0)libraries.delete(source);throw e}
   const {rig,views}=lib, player=source.makePose(rig,lib.motions), basis={value:new Float32Array(rig.boneNames.length*4)}
   const {m,depth,uniforms}=inkMaterial(lib,basis,air);Object.assign(uniforms,{roomGrid,roomEmitters})
-  const {group,actor,shadow,gaze,right}=residentStage(camera,'First resident')
+  const {group,actor,shadow,gaze,right,adapt}=residentStage(camera,'First resident')
   const meshes=views.map(v=>{const mesh=new T.Mesh(v.geometry,m);mesh.receiveShadow=true;mesh.castShadow=true;mesh.customDepthMaterial=depth;mesh.visible=false;mesh.name='Paint / '+v.angle;actor.add(mesh);return mesh})
   const ndc=new T.Vector3();let selected=-1,elapsed=0,closed=false,artFrame=0,shadowTime=0
   function update(dt,state){
-    uniforms.insideRoom.value=state.ground?.room?1:0
+    uniforms.insideRoom.value=adapt(dt,state)
     const x=state.facingX,z=state.facingZ,theta=Math.atan2(x*right.x+z*right.z,x*gaze.x+z*gaze.z)
     const angle=T.MathUtils.radToDeg(theta),error=v=>Math.abs(T.MathUtils.euclideanModulo(angle-v.angle+180,360)-180)
     let nearest=selected<0?0:selected

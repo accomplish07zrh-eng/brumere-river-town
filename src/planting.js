@@ -1,8 +1,8 @@
 import { quayShoot, quayTree } from '#lythomere/nature/brumere-river-gardens/quay-trees.js'
 import { touchesGaugeWalk } from '#lythomere/architecture/brumere-civic-buildings/gauge-steps.js'
-import { reservedCivicGround } from './town-plan.js'
+import { extraPavingDistance, reservedCivicGround } from './town-plan.js'
 import * as T from 'three'
-import { TAU, random, hash, noise, mix, rgb } from '#lythomere/objects/brumere-everyday-objects/model.js'
+import { TAU, random, hash, noise, mix, rgb, smooth } from '#lythomere/objects/brumere-everyday-objects/model.js'
 import { mouths, spurSurface } from './spur.js'
 import { leafBough, leafTexture, meadowTuft } from '#lythomere/nature/brumere-river-gardens/leaf-sprays.js'
 import { ground, bank, riverZ, halfRiver, roadDistance, crossings, linksX, upper, lane, ridge, railZ, railY, tangent } from './geography.js'
@@ -80,8 +80,18 @@ export function planting(scene, m, mats, lots, ledger) {
   }
   for (const batch of Object.values(batches)) batch.cells = new Map()
   const matrix = new T.Matrix4(), scale = new T.Vector3(), occupied = []
+  const up = new T.Vector3(0, 1, 0), normal = new T.Vector3(), tilt = new T.Quaternion(), slope = new T.Matrix4()
   function instance(kind, x, y, z, sx, sy, sz, yaw, tint) {
-    matrix.makeRotationY(yaw).scale(scale.set(sx, sy, sz)).setPosition(x, y, z)
+    matrix.makeRotationY(yaw).scale(scale.set(sx, sy, sz))
+    if (kind === 'meadow') {
+      // Match the slope across the root cluster once, including on the railway hill.
+      const r = .16 * sx
+      normal.set(spurSurface(x - r, z) - spurSurface(x + r, z), 2 * r,
+        spurSurface(x, z - r) - spurSurface(x, z + r)).normalize()
+      matrix.premultiply(slope.makeRotationFromQuaternion(tilt.setFromUnitVectors(up, normal)))
+      y -= .009
+    }
+    matrix.setPosition(x, y, z)
     const cells = batches[kind].cells, cell = Math.floor(x / 24) + ',' + Math.floor(z / 24)
     let items = cells.get(cell)
     if (!items) cells.set(cell, items = { matrices: [], colors: [] })
@@ -387,15 +397,18 @@ export function planting(scene, m, mats, lots, ledger) {
     if (cover < 0.47) continue
     for (let j = 0; j < count; j++) {
       const x = cx + (rand() - 0.5) * 1.72, z = cz + (rand() - 0.5) * 0.76,
-        size = 0.30 + 0.50 * rand(), y = spurSurface(x, z) + 0.019
+        size = 0.30 + 0.50 * rand(), y = spurSurface(x, z)
       if (!freeGround(x, z, size * 0.76, 0.12)) continue
       const damp = Math.abs(z - riverZ(x)) < halfRiver(x) + 3.4,
-        tone = damp ? '#879276' : j % 3 ? '#92956f' : '#a39d76'
+        tone = damp ? '#879276' : cover > .72 ? '#819268' : j % 3 ? '#92956f' : '#a39d76'
       const height = size * (0.44 + 0.40 * rand()), heading = a + rand()
       if (onSurveyWalk(x, z, size * .76)) continue
-      instance('meadow', x, y, z, size, height, size, heading, tone)
+      // Short turf along worn verges, taller blades in the middle of dense patches.
+      const verge = Math.min(roadDistance(x, z), extraPavingDistance(x, z)) - size * .76
+      const growth = (.72 + .28 * smooth(.23, 1.6, verge)) * mix(.94, 1.18, smooth(.47, .84, cover))
+      instance('meadow', x, y, z, size, height * growth, size, heading, tone)
       if (i % 15 === 0 && j === 1)
-        instance('flowers', x, y, z, size * 0.40 * understoreySpread, size * 0.61 * understoreyLift,
+        instance('flowers', x, y + .019, z, size * 0.40 * understoreySpread, size * 0.61 * understoreyLift,
           size * 0.38 * understoreySpread, a, '#b5ac8d')
     }
   }
@@ -404,6 +417,16 @@ export function planting(scene, m, mats, lots, ledger) {
   const grass = mats.grass.clone()
   grass.onBeforeCompile = (shader, renderer) => {
     mats.grass.onBeforeCompile(shader, renderer)
+    // Project the valley wind onto each tuft's rotated axes. Weight by local
+    // height so roots stay still and neighbouring tips bend in the same gust.
+    shader.vertexShader = shader.vertexShader.replace(
+      'transformed.xz+=sway*townWindVector;',
+      `float bladeLift=smoothstep(0.,.4,position.y);
+       vColor.rgb*=mix(vec3(.80,.84,.84),vec3(1.07,1.045,.97),bladeLift);
+       vec3 breeze=vec3(townWindVector.x,0.,townWindVector.y);
+       vec2 localWind=vec2(dot(breeze,normalize(instanceMatrix[0].xyz)),dot(breeze,normalize(instanceMatrix[2].xyz)));
+       transformed.xz+=sway*localWind*bladeLift;`,
+    )
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
       '#include <normal_fragment_begin>\n normal *= faceDirection;')
   }
@@ -431,7 +454,7 @@ function riverReeds(m, instance) {
       const t = r(), x = cx + (t - 0.5) * length, z = bank(x, side) - side * (0.33 + r() * 0.37),
         h = 0.43 + (0.34 + 0.42 * Math.sin(t * Math.PI)) * r(), lean = 0.10 + r() * 0.18
       if (j % 2 === 0) {
-        const dryZ = bank(x, side) + side * (0.09 + r() * 0.55), y = ground(x, dryZ) + 0.023,
+        const dryZ = bank(x, side) + side * (0.09 + r() * 0.55), y = ground(x, dryZ),
           s = 0.57 + 0.45 * Math.sin(t * Math.PI)
         instance('meadow', x, y, dryZ, s, s * 0.72, s * 0.86, r() * TAU, j % 4 ? '#7e8666' : '#97946c')
       }

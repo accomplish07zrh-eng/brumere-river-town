@@ -82,7 +82,7 @@ export async function buildResidentNavigation(roots, lots) {
     const { i, j, x, z, hints } = seeds[index]
     for (const hint of hints) {
       const y = collision.support(x, z, hint)
-      if (y === null || !collision.clear(x, z, y)) continue
+      if (y === null || !collision.clear(x, z, y, hint)) continue
       // Each grid node has its measured Y. Eligibility bounds are sampled again for exact motion.
       const type = [hint.id, hint.kind, hint.layer, hint.room, hint.portal].join('|')
       let surface = floorTypes.get(type)
@@ -103,7 +103,7 @@ export async function buildResidentNavigation(roots, lots) {
   const atPosition = (x,z) => at(indexX(x), indexZ(z))
   const supportAt = (x, z, hint) => {
     const y = collision.support(x, z, hint)
-    return y !== null && collision.clear(x, z, y) ? { x, y, z, hint } : null
+    return y !== null && collision.clear(x, z, y, hint) ? { x, y, z, hint } : null
   }
   function sample(x, z, { y = null, layer = null } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || y !== null && !Number.isFinite(y)) return null
@@ -258,6 +258,9 @@ export async function buildResidentNavigation(roots, lots) {
 
   return {
     destinations: sites.destinations, sample, nearby, route, advance, pick,
+    floorNormal({ x, y, z }, normal) {
+      collision.support(x, z, { min: y - .001, max: y + .001 }, normal)
+    },
     measure: { cells: count, byKind, faces: collision.faces, triangleTableBytes: collision.tableBytes, longestSliceMs:Math.max(longestSliceMs,measured-sliceStart), pauses, maskMs: surveyed - start, durationMs: measured - start },
   }
 }

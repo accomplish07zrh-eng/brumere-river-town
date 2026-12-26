@@ -1,8 +1,11 @@
 import { Matrix4, Vector3 } from 'three'
 import { walkingBounds } from './resident-world-sites.js'
 
-export const residentRadius = .22
-export const residentHeight = 1.46
+// Boots can approach a low kerb more closely than shoulders can pass a jamb.
+export const residentRadius = .25
+const shoulderRadius = .31
+const doorwayRadius = .26
+export const residentHeight = 1.56
 export const maxStep = .23
 const supportGap = .018
 const { west, east, north, south } = walkingBounds
@@ -87,8 +90,8 @@ export async function collisionSurvey(roots, samples, yieldIfBusy) {
         }
       }
       const [left, right] = boundsOf(vertices, 0), [back, front] = boundsOf(vertices, 2)
-      const a = Math.max(0, binX(left - residentRadius)), b = Math.min(width - 1, binX(right + residentRadius)),
-        c = Math.max(0, binZ(back - residentRadius)), d = Math.min(depth - 1, binZ(front + residentRadius))
+      const a = Math.max(0, binX(left - shoulderRadius)), b = Math.min(width - 1, binX(right + shoulderRadius)),
+        c = Math.max(0, binZ(back - shoulderRadius)), d = Math.min(depth - 1, binZ(front + shoulderRadius))
       if (a > b || c > d) continue
       const [low, high] = boundsOf(vertices, 1)
       let offset = -1
@@ -145,8 +148,9 @@ export async function collisionSurvey(roots, samples, yieldIfBusy) {
     const i = binX(x), j = binZ(z)
     return i >= 0 && i < width && j >= 0 && j < depth ? bins[binNumber(i, j)]?.faces : null
   }
-  function support(x, z, hint) {
-    let best = -Infinity
+  const edge = new Vector3()
+  function support(x, z, hint, normal) {
+    let best = -Infinity, face = -1
     for (const i of nearby(x, z) ?? []) {
       const det = table[i + determinant]
       if (!det || table[i + lowY] > hint.max || table[i + highY] < Math.max(best, hint.min) ||
@@ -157,15 +161,26 @@ export async function collisionSurvey(roots, samples, yieldIfBusy) {
       const v = ((table[i + 3] - ax) * zz - (table[i + 5] - az) * xx) / det
       if ((u < -1e-7 || v < -1e-7 || u + v > 1.0000001) && !polygonTouches(x, z, table, 3, supportGap, i)) continue
       const y = ay + u * (table[i + 4] - ay) + v * (table[i + 7] - ay)
-      if (y >= hint.min && y <= hint.max && y > best) best = y
+      if (y >= hint.min && y <= hint.max && y > best) { best = y; face = i }
     }
-    return Number.isFinite(best) ? best : null
+    if (normal) {
+      normal.set(0, 1, 0)
+      if (face >= 0) {
+        const i = face
+        point.fromArray(table, i)
+        edge.fromArray(table, i + 3).sub(point)
+        normal.fromArray(table, i + 6).sub(point).cross(edge).negate().normalize()
+      }
+    }
+    return face >= 0 ? best : null
   }
 
-  function clear(x, z, y, radius = residentRadius) {
+  function clear(x, z, y, hint) {
     const low = y + maxStep - .008, high = y + residentHeight
+    const upperRadius = hint?.layer === 'gaugehouse' ? doorwayRadius : shoulderRadius
     for (const i of nearby(x, z) ?? []) {
       const bottom = table[i + lowY], top = table[i + highY]
+      const radius = top > y + .56 ? upperRadius : residentRadius
       if (top <= low || bottom >= high || x < table[i + leftX] - radius || x > table[i + rightX] + radius ||
         z < table[i + backZ] - radius || z > table[i + frontZ] + radius) continue
       let polygon = table, length = 3, offset = i

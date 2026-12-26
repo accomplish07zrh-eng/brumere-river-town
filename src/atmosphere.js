@@ -134,7 +134,7 @@ export function atmosphere(scene, ledger, lots, lanterns) {
       1,
     ),
   )
-  const hu = { map: { value: map }, scale: { value: 10 }, amount: { value: 0 } }
+  const hu = { map: { value: map }, scale: { value: 10 }, amount: { value: 0 }, scatter: { value: 0 } }
   const lamps = new T.Points(
     hazeGeo,
     new T.ShaderMaterial({
@@ -143,7 +143,16 @@ export function atmosphere(scene, ledger, lots, lanterns) {
       depthWrite: false,
       blending: T.AdditiveBlending,
       vertexShader: `attribute float power,amber;varying float level,warmth;uniform float scale;void main(){level=power;warmth=amber;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=clamp((.57+.45*power)*scale,3.,98.);}`,
-      fragmentShader: `varying float level,warmth;uniform float amount;uniform sampler2D map;void main(){float a=texture2D(map,gl_PointCoord).a;vec3 hue=mix(vec3(.94,.78,.54),vec3(1.,.49,.18),warmth);gl_FragColor=vec4(hue,a*a*amount*level);${output}}`,
+      fragmentShader: `varying float level,warmth;
+        uniform float amount,scatter;
+        uniform sampler2D map;
+        void main(){
+          float a=texture2D(map,gl_PointCoord).a;
+          vec3 hue=mix(vec3(.94,.78,.54),vec3(1.,.49,.18),warmth);
+          // Mist spreads the glow beyond the core without brightening the bulb itself.
+          gl_FragColor=vec4(hue,mix(a*a,a,scatter)*amount*level);
+          ${output}
+        }`,
     }),
   )
   lamps.renderOrder = 4
@@ -152,6 +161,7 @@ export function atmosphere(scene, ledger, lots, lanterns) {
     rainSnow = precipitation(scene, lots, rng)
   return (t, env, scale) => {
     hu.scale.value = scale
+    hu.scatter.value = .27 * env.mist + .12 * env.rain
     hu.amount.value = (0.015 + 0.29 * env.night) * (0.67 + env.humidity * 0.81) * air.shiftGains.value.x
     smoke(t, env, scale)
     rainSnow(env, scale)
